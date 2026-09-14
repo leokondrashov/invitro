@@ -1,0 +1,86 @@
+# Runs run_memtier_benchmark.sh (mounted from the redis-benchmark-scripts
+# ConfigMap, see deploy.sh) inside the official memtier_benchmark image
+# against the redis-bench Service, at a constant aggregate rate. Defaults to
+# MODE=continuous: one uninterrupted process for the whole TEST_DURATION, no
+# per-window restarts/gaps -- watch latency over time via the redis-exporter
+# metrics in Prometheus/Grafana (see README.md), not from this Job's output.
+# Results (aggregate JSON summary) are written under /results, which you can
+# `kubectl cp` out of the pod once the Job completes.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: memtier-bench
+  labels:
+    app: memtier-bench
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: memtier-bench
+    spec:
+      restartPolicy: Never
+      # Keep the client off the node running redis-bench so the benchmark
+      # driver itself doesn't compete for CPU with the thing it's measuring.
+      # Soft (preferred), not hard: with 15 redis-bench replicas spread
+      # across every real node, a *required* anti-affinity here would leave
+      # no node left to schedule this pod on at all.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values: ["redis-bench"]
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: memtier
+          image: redislabs/memtier_benchmark:latest
+          command: ["/bin/bash", "/scripts/run_memtier_benchmark.sh"]
+          env:
+            - name: REDIS_HOST
+              value: "redis-bench.default.svc.cluster.local"
+            - name: REDIS_PORT
+              value: "6379"
+            - name: THREADS
+              value: "10"
+            - name: CLIENTS_PER_THREAD
+              value: "25"
+            - name: TOTAL_RATE
+              value: "20000" # constant aggregate ops/sec; set to 0 for unlimited
+            - name: PIPELINE
+              value: "5" # >1 lets a connection send its next request without waiting for the prior response
+            - name: MODE
+              value: "continuous" # continuous (no gaps, use Prometheus for the time series) or windowed
+            - name: TEST_DURATION
+              value: "300" # total wall-clock seconds
+            - name: WINDOW
+              value: "10" # only used when MODE=windowed; measurement window size in seconds
+            - name: OUT_DIR
+              value: "/results/run"
+            - name: DATA_SIZE
+              value: "102400"
+            - name: RATIO
+              value: "1:1"
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+            - name: results
+              mountPath: /results
+          resources:
+            requests:
+              cpu: "1"
+              memory: 256Mi
+            limits:
+              cpu: "20"
+              memory: 512Mi
+      volumes:
+        - name: scripts
+          configMap:
+            name: redis-benchmark-scripts
+            defaultMode: 0755
+        - name: results
+          emptyDir: {}

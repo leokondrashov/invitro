@@ -1,0 +1,92 @@
+# A deliberately different profile from memtier-job.yaml: instead of holding
+# a constant offered rate below capacity, this drives Redis as hard as
+# possible (TOTAL_RATE=0, tiny DATA_SIZE) so its single command-execution
+# thread runs pegged near 100% of one core. Use this as the "victim" load
+# when measuring how a co-located side process degrades Redis -- with the
+# CPU already saturated, contention from that side process shows up
+# directly as achieved-throughput loss / latency growth, instead of being
+# absorbed by idle headroom.
+#
+# Redis executes commands on a single thread regardless of the container's
+# CPU limit, so this will not exceed ~1 core no matter how high THREADS or
+# CLIENTS_PER_THREAD go -- that's the ceiling you're meant to saturate here,
+# not a bug. If you need to load *more* than one core with pure Redis
+# traffic, you need multiple Redis processes/shards (or enable Redis'
+# io-threads to spread request parsing across a couple more cores, though
+# command execution itself stays single-threaded) -- see README.md.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: memtier-bench-saturate
+  labels:
+    app: memtier-bench-saturate
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: memtier-bench-saturate
+    spec:
+      restartPolicy: Never
+      # Soft (preferred), not hard: with 15 redis-bench replicas spread
+      # across every real node, a *required* anti-affinity here would leave
+      # no node left to schedule this pod on at all.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values: ["redis-bench"]
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: memtier
+          image: redislabs/memtier_benchmark:latest
+          command: ["/bin/bash", "/scripts/run_memtier_benchmark.sh"]
+          env:
+            - name: REDIS_HOST
+              value: "redis-bench.default.svc.cluster.local"
+            - name: REDIS_PORT
+              value: "6379"
+            - name: THREADS
+              value: "24" # needs to be high enough to actually drive 15 backends near their own ceiling; watch the client's own CPU (below) and raise further if it's pegged
+            - name: CLIENTS_PER_THREAD
+              value: "25"
+            - name: TOTAL_RATE
+              value: "0" # uncapped -- we want to exceed Redis's capacity, not stay under it
+            - name: PIPELINE
+              value: "5" # queue several requests per connection so client-side RTT doesn't limit ops/sec
+            - name: MODE
+              value: "continuous"
+            - name: TEST_DURATION
+              value: "30"
+            - name: OUT_DIR
+              value: "/results/run"
+            - name: DATA_SIZE
+              value: "64" # small on purpose: makes this CPU-bound (dispatch overhead) instead of bandwidth-bound
+            - name: RATIO
+              value: "1:10" # read-heavy; GET is cheaper per call than SET, so this maximizes achievable ops/sec
+            - name: KEY_MAXIMUM
+              value: "10000" # small, cache-resident keyspace -- keeps this a CPU test, not a memory/eviction test
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+            - name: results
+              mountPath: /results
+          resources:
+            requests:
+              cpu: "4"
+              memory: 256Mi
+            limits:
+              cpu: "16" # generous on purpose: with 15 backends to drive, the client itself easily becomes the bottleneck otherwise
+              memory: 512Mi
+      volumes:
+        - name: scripts
+          configMap:
+            name: redis-benchmark-scripts
+            defaultMode: 0755
+        - name: results
+          emptyDir: {}

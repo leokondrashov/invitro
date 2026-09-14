@@ -1,0 +1,83 @@
+# Memcached server: pinned to the dedicated loader node and sized to
+# sustain >15 cores of CPU usage under load.
+#
+# Uses the official `memcached` image directly — its entrypoint execs
+# CLI args starting with '-' as `memcached <args>`, so no custom image is
+# needed here (unlike loadgen/, there's no existing Caladan/mutilate-style
+# open-loop client image to reuse, so that one is still custom-built).
+#
+# -t 16: 16 worker threads, each pinning roughly one core when busy, with
+# a couple of cores of headroom on top (request/limit=18 out of the
+# node's 20 allocatable cores) for the dispatcher thread and node-local
+# daemonsets (kube-proxy, flannel, node-exporter). Memory is capped low
+# on purpose (this loader targets CPU, not memory bandwidth).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: memcached
+  namespace: memcached-loader
+  labels:
+    app: memcached
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: memcached
+  template:
+    metadata:
+      labels:
+        app: memcached
+    spec:
+      nodeSelector:
+        loader-nodetype: worker
+      containers:
+        - name: memcached
+          image: memcached:1.6-bookworm
+          imagePullPolicy: IfNotPresent
+          args:
+            - "-m"
+            - "256"
+            - "-t"
+            - "16"
+            - "-c"
+            - "8192"
+            - "-v"
+          ports:
+            - containerPort: 11211
+              name: memcache
+          resources:
+            # requests == limits: Guaranteed QoS, no CPU throttling below
+            # the reserved 18 cores.
+            requests:
+              cpu: "18"
+              memory: "1Gi"
+            limits:
+              cpu: "18"
+              memory: "1Gi"
+          readinessProbe:
+            tcpSocket:
+              port: 11211
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 11211
+            initialDelaySeconds: 5
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: memcached
+  namespace: memcached-loader
+  labels:
+    app: memcached
+spec:
+  selector:
+    app: memcached
+  ports:
+    - name: memcache
+      port: 11211
+      targetPort: 11211

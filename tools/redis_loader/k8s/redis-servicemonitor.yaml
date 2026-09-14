@@ -1,0 +1,27 @@
+# Tells Prometheus to scrape every pod behind the redis-bench Service's
+# `metrics` port individually. A ServiceMonitor resolves a Service to its
+# underlying Endpoints/EndpointSlice and creates one scrape target per
+# backend pod -- unlike a regular client connecting to the Service's
+# ClusterIP (which gets load-balanced to a single pod per connection) -- so
+# this is what actually gives full coverage of all 15 redis-bench replicas
+# instead of just whichever one a client happened to land on.
+#
+# No Helm chart/release needed: config/prometh_values_kn.yaml sets
+# serviceMonitorSelectorNilUsesHelmValues: false, so the cluster's
+# Prometheus already watches ServiceMonitors in every namespace.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: redis-bench
+  labels:
+    app: redis-bench
+spec:
+  selector:
+    matchLabels:
+      app: redis-bench
+  namespaceSelector:
+    matchNames: ["default"]
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s

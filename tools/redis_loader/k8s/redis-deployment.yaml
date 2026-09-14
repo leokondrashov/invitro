@@ -1,0 +1,92 @@
+# 15 independent Redis replicas behind one Service, so the constant-rate or
+# saturation memtier load (see k8s/memtier-job*.yaml) gets spread across up
+# to 15 single-threaded Redis processes by the Service's per-connection
+# load balancing -- letting aggregate CPU usage scale with replica count
+# instead of being capped at ~1 core.
+#
+# IMPORTANT: these are NOT a Redis cluster or replica set -- each pod is a
+# fully independent, empty-on-start Redis with its own separate dataset,
+# there is no data sharing/replication between them. A SET routed to one
+# pod is invisible to a later GET for the same key that lands on a
+# different pod (the Service picks a backend per new TCP connection, not
+# per request, so this shows up as an elevated GET-miss rate rather than
+# per-request randomness). That's irrelevant if you only care about
+# aggregate CPU/throughput (a miss is still real request-handling work),
+# but matters if you're relying on hit-rate-sensitive behavior.
+#
+# Each pod carries a redis-exporter sidecar scraping its own `localhost`
+# Redis (not the Service) -- an exporter that instead called through the
+# Service would, like any other client, get pinned to one random backend
+# and only ever report metrics for that single replica. See
+# redis-servicemonitor.yaml for how Prometheus discovers all 15.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-bench
+  labels:
+    app: redis-bench
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis-bench
+  template:
+    metadata:
+      labels:
+        app: redis-bench
+    spec:
+      containers:
+        - name: redis
+          image: redis:7.2-alpine
+          ports:
+            - name: redis
+              containerPort: 6379
+          resources:
+            requests:
+              cpu: "1" # a single instance tops out around ~1 core under load; leave headroom to burst via the limit
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+        - name: redis-exporter
+          image: oliver006/redis_exporter:latest
+          env:
+            - name: REDIS_ADDR
+              value: "redis://localhost:6379"
+          ports:
+            - name: metrics
+              containerPort: 9121
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-bench
+  labels:
+    app: redis-bench
+spec:
+  selector:
+    app: redis-bench
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379
+    - name: metrics
+      port: 9121
+      targetPort: 9121

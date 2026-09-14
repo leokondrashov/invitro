@@ -1,0 +1,63 @@
+# Open-loop load generator, deployed away from the memcached node so the
+# client's own CPU usage never competes with (or gets counted as) the
+# memcached server's CPU usage under test.
+#
+# Defaults below target an aggregate 4 * 750k = 3,000,000 ops/sec across
+# 4 pods. There is no universal QPS-per-core constant for memcached, so
+# after deploying, watch the server's actual core usage (`kubectl top pod`
+# in this namespace, or `mpstat -P ALL 1` on the worker node) and scale
+# `replicas`, `-conns` and `-rate` up or down until it sustains >15 cores.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: memcached-loadgen
+  namespace: memcached-loader
+  labels:
+    app: memcached-loadgen
+spec:
+  replicas: 4
+  selector:
+    matchLabels:
+      app: memcached-loadgen
+  template:
+    metadata:
+      labels:
+        app: memcached-loadgen
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: loader-nodetype
+                    operator: NotIn
+                    values:
+                      - worker
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: memcached-loadgen
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: loadgen
+          image: lkondras/memcached-loader-gen:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - -addr=memcached.memcached-loader.svc.cluster.local:11211
+            - -conns=128
+            - -rate=750000
+            - -get-ratio=0.9
+            - -keyspace=100000
+            - -value-size=64
+            - -report-interval=1s
+            - -sample-rate=0.02
+            - -warmup=true
+          resources:
+            requests:
+              cpu: "4"
+              memory: "256Mi"
+            limits:
+              memory: "512Mi"
