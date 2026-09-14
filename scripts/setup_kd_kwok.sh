@@ -23,13 +23,31 @@ for node in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
     fi
     echo "Updating custom kubelet on $node"
 
-    kubectl annotate node $node kubedirect/kubelet-service-addr-
-
-    scp kubelet $node:~/kubelet.custom
     ssh $node '
       tmux new -s kubelet -d
       tmux send-keys -t kubelet C-c
-      sleep 10
+    '
+    scp kubelet $node:~/kubelet.custom
+done
+
+sleep 30
+
+for node in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+    [[ $node =~ fake ]] && continue
+    kubectl annotate node $node kubedirect/kubelet-service-addr-
+
+    ssh $node '
+      sudo killall firecracker; sudo killall containerd-shim-aws-firecracker
+      ip netns list | grep uvmns | awk "{print \$1}" | xargs -n 1 -P 10 sudo ip netns delete
+      sudo nft list ruleset | grep FORWARDveth | awk "{print \$2}" | xargs -n 1 sudo nft delete chain filter
+      sudo nft list ruleset | grep MASQveth | awk "{print \$2}" | xargs -n 1 sudo nft delete chain nat
+      sudo iptables -t nat -S PREROUTING \
+      | grep -F "kubedirect-vm-" \
+      | sed -e "s/^-A/-D/" -e "s/\"//g" \
+      | while read -r -a rule; do
+          echo "Removing: \${rule[*]}"
+          sudo iptables -w 5 -t nat "\${rule[@]}"
+        done
       tmux send-keys -t kubelet "sudo ~/kubelet.custom --simulate --ready-after 20 2>&1 | tee ~/kubelet.log" ENTER
     '
 done
