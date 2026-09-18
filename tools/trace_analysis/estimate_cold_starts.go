@@ -49,9 +49,17 @@ var (
 	iatDistribution = flag.String("iatDistribution", "exponential", "IAT distribution, one of [exponential(_shift), uniform(_shift), equidistant(_shift)]")
 	randSeed        = flag.Uint64("randSeed", 42, "Seed for the random number generator")
 	keepalive       = flag.Int("keepalive", 6, "Keepalive period in seconds")
-	typeFlag        = flag.String("type", "coldstart", "Type of analysis to perform, one of [coldstart, cpu, memory]")
+	typeFlag        = flag.String("type", "coldstart", "Type of analysis to perform, one of [coldstart, cpu, memory, instances, policy, predictors, slowdown]")
 	slowdown        = flag.Float64("slowdown", 1.0, "Slowdown factor for each invocation for the analysis")
 	threads         = flag.Int("j", 12, "Number of threads to use for processing")
+
+	bigKeepalive = flag.Int("bigKeepalive", 600, "type=slowdown only: a keepalive larger than -keepalive, used only to define the flawed 'route by a bigger reference keepalive' policy being compared against")
+	fastDelaySec = flag.Float64("fastDelaySec", 0.15, "type=slowdown only: Emergency/expedited-track instance creation delay, seconds (paper §7.2.1: <150ms)")
+	slowDelaySec = flag.Float64("slowDelaySec", 2.0, "type=slowdown only: conventional Regular Instance creation delay, seconds (paper §3.2.1: 1-3s)")
+
+	warmupSec = flag.Float64("warmupSec", 0, "types=instances,policy,slowdown only: leading warm-up period (seconds) excluded from output/aggregates -- the pool and running-median statistics still build up from t=0, only the reported results are restricted to t>=warmupSec")
+
+	hybridK = flag.Float64("hybridK", 0, "type=policy only: sensitivity of the hybrid filter's per-function hit-rate scaling (see hybridFilterParams in instance_sim.go). K=0 makes the hybrid* columns identical to filter*.")
 )
 
 type coldStartRecord struct {
@@ -71,6 +79,18 @@ func main() {
 		estimateCPUUsage(functions, *duration, *slowdown, written, writer, *threads)
 	case "memory":
 		estimateMemoryUsage(functions, *duration, *slowdown, *keepalive, written, writer, *threads)
+	case "instances":
+		result := runInstanceAnalysis(functions, *duration, *slowdown, float64(*keepalive), *warmupSec, *threads)
+		writeInstanceAnalysisCSVs(*outputFile, result)
+	case "policy":
+		records := runPolicyAnalysis(functions, *duration, *slowdown, float64(*keepalive), *warmupSec, *hybridK, *threads)
+		writePolicyAnalysisCSV(*outputFile, records)
+	case "predictors":
+		names, records := runPredictorAnalysis(functions, *duration, *slowdown, float64(*keepalive), *warmupSec, *threads)
+		writePredictorAnalysisCSV(*outputFile, names, records)
+	case "slowdown":
+		result := runSlowdownAnalysis(functions, *duration, *slowdown, float64(*keepalive), float64(*bigKeepalive), *fastDelaySec, *slowDelaySec, *warmupSec, *threads)
+		writeSlowdownAnalysisCSV(*outputFile, result)
 	}
 }
 

@@ -85,11 +85,6 @@ func (s *SpecificationGenerator) generateIATPerGranularity(numberOfInvocations i
 			log.Fatal("Unsupported IAT distribution.")
 		}
 
-		if iat == 0 {
-			// No nanoseconds-level granularity, only microsecond
-			log.Fatal("Generated IAT is equal to zero (unsupported). Consider increasing the clock precision.")
-		}
-
 		iatResult = append(iatResult, iat)
 		totalDuration += iat
 	}

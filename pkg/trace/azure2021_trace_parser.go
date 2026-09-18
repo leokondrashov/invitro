@@ -186,9 +186,14 @@ func GenerateFunctionSpecification(invocationSlice Invocations, durationMinutes 
 		}
 
 		invocation_microseconds := invocation.startTime * 1_000_000
-		if invocation_microseconds == previousInvocationTimestamp {
-			log.Fatalf("Encountered 2 invocations at same micro-second instant %s and %s",
-				strconv.FormatFloat(invocation_microseconds, 'f', -1, 64), strconv.FormatFloat(previousInvocationTimestamp, 'f', -1, 64))
+		if len(IATArray) > 0 && invocation_microseconds <= previousInvocationTimestamp {
+			// Two distinct invocations of the same function can compute to the
+			// same (or, after sorting by float64 startTime, an out-of-order)
+			// microsecond timestamp due to floating-point rounding of
+			// end_timestamp-duration. Nudge forward by 1us rather than
+			// dropping data or crashing; this does not affect which invocation
+			// is earlier, only breaks the tie deterministically.
+			invocation_microseconds = previousInvocationTimestamp + 1
 		}
 
 		var iat float64
