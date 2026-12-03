@@ -178,9 +178,9 @@ func (m *MetricManager) collectPodLogs(podIP string, podName string, outputDirNa
 		log.Error(err)
 	}
 	// Retrieve logs
-	err = ml_common.CopyRemoteFile(m.multiLoaderConfig.ActivatorNode, fmt.Sprintf("/var/log/pods/knative-serving_%s-*/*/*", podName), outputDir)
+	err = ml_common.CopyRemoteFile(podIP, fmt.Sprintf("/var/log/pods/knative-serving_%s-*/*/*", podName), outputDir)
 	if err != nil {
-		log.Error("Failed to copy activator logs from node: ", m.multiLoaderConfig.ActivatorNode, err)
+		log.Errorf("Failed to copy %s logs from node %s: %v", podName, podIP, err)
 	}
 	// Check if output dir contains anything
 	files, err := os.ReadDir(outputDir)

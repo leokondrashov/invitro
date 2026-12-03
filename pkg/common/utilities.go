@@ -170,11 +170,11 @@ func RunCommand(command, outDir string) {
 	}
 	command = strings.ReplaceAll(command, "$OUT_DIR", outDir)
 	logger.Debug("Running command ", command)
-	cmd, err := exec.Command("bash", "-c", command).Output()
+	output, err := exec.Command("bash", "-c", command).CombinedOutput()
 	if err != nil {
-		logger.Fatal(err)
+		logger.Fatalf("Experiment hook failed: %v\n%s", err, output)
 	}
-	logger.Debug(string(cmd))
+	logger.Debug(string(output))
 }
 
 func ParseLogType(logString string) string {

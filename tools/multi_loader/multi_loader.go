@@ -54,6 +54,9 @@ func main() {
 
 	// Actual run
 	multiLoaderRunner.RunActual()
+	if !multiLoaderRunner.DryRunSuccess {
+		log.Fatal("One or more experiments failed")
+	}
 
 	// Finish
 	log.Info("All studies completed")

@@ -151,25 +151,20 @@ func DetermineNodeIP(node NodeType) string {
 }
 
 func DeterminePodIP(podNamePrefix PodType) string {
-	// Get the pod alias
-	cmdPodName := exec.Command("sh", "-c", fmt.Sprintf("kubectl get pods -n knative-serving --no-headers | grep %s- | awk '{print $1}'", podNamePrefix))
-	out, err := cmdPodName.CombinedOutput()
-
+	const status = `jsonpath={range .items[*]}{.metadata.deletionTimestamp}{"\t"}{.status.conditions[?(@.type=="Ready")].status}{"\t"}{.status.hostIP}{"\n"}{end}`
+	cmd := exec.Command("kubectl", "-n", "knative-serving", "get", "pods", "-l", "app="+podNamePrefix.String(), "-o", status)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
-		log.Fatal("Error getting", podNamePrefix, "pod name:", err)
+		log.Fatalf("Error listing %s pods: %v: %s", podNamePrefix, err, out)
 	}
-
-	// Get the private ip using the pod alias
-	podName := strings.Trim(string(out), "\n")
-	cmdNodeIP := exec.Command("sh", "-c", fmt.Sprintf("kubectl get pod %s -n knative-serving -o=jsonpath='{.status.hostIP}'", podName))
-	out, err = cmdNodeIP.CombinedOutput()
-
-	if err != nil {
-		log.Fatal("Error getting", cmdNodeIP, "node IP:", err)
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) == 3 && fields[0] == "" && fields[1] == "True" && fields[2] != "" {
+			return fields[2]
+		}
 	}
-
-	nodeIp := strings.Split(string(out), "\n")[0]
-	return strings.Trim(nodeIp, " ")
+	log.Fatalf("No ready %s pod with a host IP", podNamePrefix)
+	return ""
 }
 
 func DetermineNodesIPs(multiLoaderConfig *types.MultiLoaderConfiguration) {

@@ -139,14 +139,18 @@ func CreateRPSFunctions(cfg *config.LoaderConfiguration, dcfg *config.DirigentCo
 			log.Fatal("Failed to unmarshal deployment info file")
 		}
 
-		yamlPath = deploymentInfo[cfg.RpsFunction].YamlLocation
-		predeploymentPath = deploymentInfo[cfg.RpsFunction].PredeploymentPath
-		invocationParams = deploymentInfo[cfg.RpsFunction].InvocationParams
+		profile, ok := deploymentInfo[cfg.RpsFunction]
+		if !ok {
+			log.Fatalf("No vSwarm deployment profile for RpsFunction %q", cfg.RpsFunction)
+		}
+		yamlPath = profile.YamlLocation
+		predeploymentPath = profile.PredeploymentPath
+		invocationParams = profile.InvocationParams
 	}
 
 	busyLoopFor := ComputeBusyLoopPeriod(cfg.RpsMemoryMB)
 
-	if warmFunction != nil || warmFunctionCount != nil {
+	if len(warmFunction) > 0 {
 		var dirigentMetadataWarm *common.DirigentMetadata
 		if dcfg != nil {
 			dirigentMetadataWarm = &common.DirigentMetadata{

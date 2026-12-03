@@ -533,19 +533,21 @@ func (d *Driver) RunExperiment() {
 
 	go failure.ScheduleFailure(d.Configuration.LoaderConfiguration.Platform, d.Configuration.FailureConfiguration)
 
-	go func() {
-		start := time.Now()
-		time.Sleep(10 * time.Second) // delay to ensure all functions have traffic before releasing the scale
-		command := fmt.Sprintf(`for ksvc in $(kubectl get ksvc -o name); do kubectl patch $ksvc --type=merge -p '{"spec": {"template": {"metadata": {"annotations": {"autoscaling.knative.dev/min-scale": "%d"}}}}}'; done`, d.Configuration.LoaderConfiguration.MinScale)
-		log.Debugf("Setting min-scale to %d for all Knative services with command: %s", d.Configuration.LoaderConfiguration.MinScale, command)
-		cmd := exec.Command("bash", "-c", command)
-		err := cmd.Start()
-		if err != nil {
-			log.Fatalf("Failed to execute script: %v", err)
-		}
-		elapsed := time.Since(start)
-		log.Printf("Script executed in %s", elapsed)
-	}()
+	if d.Configuration.WithWarmup() {
+		go func() {
+			start := time.Now()
+			time.Sleep(10 * time.Second) // delay to ensure all functions have traffic before releasing the scale
+			command := fmt.Sprintf(`for ksvc in $(kubectl get ksvc -o name); do kubectl patch $ksvc --type=merge -p '{"spec": {"template": {"metadata": {"annotations": {"autoscaling.knative.dev/min-scale": "%d"}}}}}'; done`, d.Configuration.LoaderConfiguration.MinScale)
+			log.Debugf("Setting min-scale to %d for all Knative services with command: %s", d.Configuration.LoaderConfiguration.MinScale, command)
+			cmd := exec.Command("bash", "-c", command)
+			err := cmd.Start()
+			if err != nil {
+				log.Fatalf("Failed to execute script: %v", err)
+			}
+			elapsed := time.Since(start)
+			log.Printf("Script executed in %s", elapsed)
+		}()
+	}
 
 	// Generate load
 	d.internalRun()

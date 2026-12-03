@@ -114,7 +114,7 @@ function setup_vhive_firecracker_daemon() {
 
     server_exec $node 'cd vhive; source /etc/profile && go build'
     server_exec $node 'tmux new -s firecracker -d'
-    server_exec $node 'tmux send -t firecracker "sudo PATH=$PATH /usr/local/bin/firecracker-containerd --config /etc/firecracker-containerd/config.toml 2>&1 | tee ~/firecracker_log.txt" ENTER'
+    server_exec $node 'tmux send -t firecracker "sudo PATH=$PATH /usr/local/bin/firecracker-containerd --config /etc/firecracker-containerd/config.toml 2>&1 | grep --line-buffered -v \"temporary vsock dial failure\" | systemd-cat -t firecracker-containerd" ENTER'
     server_exec $node 'tmux new -s vhive -d'
     server_exec $node 'tmux send -t vhive "cd vhive" ENTER'
     RUN_VHIVE_CMD="sudo ./vhive ${FIRECRACKER_SNAPSHOTS} 2>&1 | tee ~/vhive_log.txt"
@@ -355,8 +355,6 @@ function distribute_loader_ssh_key() {
         '{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"istio-proxy\",\"resources\":{\"limits\":{\"cpu\":\"10\", \"memory\":\"20Gi\"}}}]}}}}'"
     server_exec $MASTER_NODE "kubectl patch deployment cluster-local-gateway -n istio-system --patch \
         '{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"istio-proxy\",\"resources\":{\"limits\":{\"memory\":\"20Gi\"}}}]}}}}'"
-    server_exec $MASTER_NODE "kubectl patch deployment coredns -n kube-system --patch \
-        '{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"coredns\",\"resources\":{\"limits\":{\"memory\":\"20Gi\"}}}]}}}}'"
     server_exec $MASTER_NODE "kubectl patch deployment activator -n knative-serving --patch \
         '{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"activator\",\"env\":[{\"name\":\"TRAFFIC_SPLIT\",\"value\":\"1.1\"}],\"image\":\"lkondras/activator-ecd51ca5034883acbe737fde417a3d86:pulsenet-random\"}]}}}}'"
     server_exec $MASTER_NODE "kubectl patch deployment autoscaler -n knative-serving --patch \
@@ -367,6 +365,10 @@ function distribute_loader_ssh_key() {
         $DIR/expose_infra_metrics.sh $MASTER_NODE
     fi
     
+    # kubeadm v1.29 cannot patch CoreDNS during the monitoring upgrade.
+    server_exec "$MASTER_NODE" 'kubectl -n kube-system patch deployment/coredns --type=strategic --patch-file ~/loader/config/kubeadm-patches/corednsdeployment+strategic.yaml &&
+        kubectl -n kube-system rollout status deployment/coredns --timeout=5m' || exit 1
+
     # Check if ENABLE_KWOK is set to true
     if [ "$ENABLE_KWOK" = true ]; then
         setup_fakes

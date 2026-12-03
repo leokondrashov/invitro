@@ -96,7 +96,9 @@ func (d *MultiLoaderRunner) RunActual() {
 **/
 func (d *MultiLoaderRunner) run() {
 	// Run global prescript
-	common.RunCommand(d.MultiLoaderConfig.PreScript, "")
+	if !d.DryRun {
+		common.RunCommand(d.MultiLoaderConfig.PreScript, "")
+	}
 	// Iterate over studies and run them
 	for si, study := range d.MultiLoaderConfig.Studies {
 		log.Debug("Setting up study: ", study.Name)
@@ -164,7 +166,9 @@ func (d *MultiLoaderRunner) run() {
 		}
 	}
 	// Run global postscript
-	common.RunCommand(d.MultiLoaderConfig.PostScript, "")
+	if !d.DryRun {
+		common.RunCommand(d.MultiLoaderConfig.PostScript, "")
+	}
 }
 
 /**
@@ -456,6 +460,7 @@ func (d *MultiLoaderRunner) runExperiment(experiment types.LoaderExperiment) err
 		numTries += NUM_OF_RETRIES
 	}
 
+	var runErr error
 	for i := 0; i < numTries; i++ {
 		// Log retry attmempt if necessary
 		if i != 0 {
@@ -463,10 +468,10 @@ func (d *MultiLoaderRunner) runExperiment(experiment types.LoaderExperiment) err
 			logFile.WriteString("==================================RETRYING==================================\n")
 		}
 		// Run loader.go with experiment configs
-		if err := d.executeLoaderCommand(experiment, logFile); err != nil {
-			log.Error(err)
+		if runErr = d.executeLoaderCommand(experiment, logFile); runErr != nil {
+			log.Error(runErr)
 			log.Error("Experiment failed: ", experiment.Name)
-			logFile.WriteString("Experiment failed: " + experiment.Name + ". Error: " + err.Error() + "\n")
+			logFile.WriteString("Experiment failed: " + experiment.Name + ". Error: " + runErr.Error() + "\n")
 
 			// Update experiment verbosity to debug
 			experiment.Verbosity = "debug"
@@ -479,7 +484,7 @@ func (d *MultiLoaderRunner) runExperiment(experiment types.LoaderExperiment) err
 	// Experiment failed
 	d.DryRunSuccess = false
 	log.Error("Check log file for more information: ", logFilePath)
-	return err
+	return runErr
 }
 
 /**
