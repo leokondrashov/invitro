@@ -254,6 +254,7 @@ func (d *MultiLoaderRunner) createExperimentFromStudy(study types.LoaderStudy, e
 		OutputDir:  study.OutputDir,
 		PreScript:  study.PreScript,
 		PostScript: study.PostScript,
+		Verbosity:  study.Verbosity,
 	}
 
 	// Deep copy of study config for new experiment

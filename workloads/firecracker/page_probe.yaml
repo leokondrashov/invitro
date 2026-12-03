@@ -1,0 +1,18 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: page-probe
+  namespace: default
+spec:
+  template:
+    spec:
+      containers:
+        - image: crccheck/hello-world:latest # vHive runs the function from GUEST_IMAGE.
+          ports:
+            - name: h2c
+              containerPort: 50051
+          env:
+            - name: GUEST_PORT
+              value: "50051"
+            - name: GUEST_IMAGE
+              value: ghcr.io/hyscale-lab/page-probe:esgz

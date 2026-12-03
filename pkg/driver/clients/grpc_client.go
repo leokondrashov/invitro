@@ -110,7 +110,7 @@ func (i SayHelloRPC) Invoke(function *common.Function, runtimeSpec *common.Runti
 	record.GRPCConnectionEstablishTime += time.Since(grpcStart).Microseconds()
 
 	var trailer metadata.MD
-	_, err := function.VSwarmClient.Request(executionCxt, in, grpc.Trailer(&trailer))
+	response, err := function.VSwarmClient.Request(executionCxt, in, grpc.Trailer(&trailer))
 	if err != nil {
 		logrus.Debugf("gRPC invocation failed for function %s - %s", function.Name, err)
 		record.ConnectionTimeout = true
@@ -136,7 +136,7 @@ func (i SayHelloRPC) Invoke(function *common.Function, runtimeSpec *common.Runti
 	record.Instance = invocationParams.FunctionName
 	record.ActualMemoryUsage = common.Kib2Mib(0) //Memory usage may not be available for all vSwarm benchmarks
 
-	// logrus.Tracef("(Replied)\t %s: %s", function.Name, response)
+	logrus.WithField("function", function.Name).WithField("response", response).Trace("vSwarm gRPC reply")
 
 	return true
 }
