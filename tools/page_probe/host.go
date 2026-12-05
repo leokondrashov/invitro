@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -272,7 +274,7 @@ func (h *host) prepare(c Catalog, out string) error {
 						return e
 					}
 				} else {
-					path := filepath.Join(dir, f.Name+".csv")
+					path := filepath.Join(dir, f.Name+".pfn.csv")
 					if e := until(h.ctx, 2*time.Minute, func() error {
 						b, e := h.mc("cat", prefix+"working_set_pages")
 						if e != nil {
@@ -330,6 +332,24 @@ func (h *host) prepare(c Catalog, out string) error {
 		if e = h.checkSnapshot(f); e != nil {
 			return e
 		}
+		dir := filepath.Join(out, "working-sets")
+		trace, err := os.ReadFile(filepath.Join(dir, f.Name+".pfn.csv"))
+		if err != nil {
+			return err
+		}
+		prefix := bucket + "/" + f.Revision + "/"
+		recipe, err := h.mc("cat", prefix+"recipe_file")
+		if err != nil {
+			return err
+		}
+		hashes, err := workingSetHashes(trace, recipe)
+		if err != nil {
+			return fmt.Errorf("%s: %w", f.Name, err)
+		}
+		path := filepath.Join(dir, f.Name+".csv")
+		if err := os.WriteFile(path, hashes, 0600); err != nil {
+			return err
+		}
 	}
 	path := filepath.Join(out, "catalog.json")
 	if e = writeJSON(path, c); e != nil {
@@ -344,19 +364,47 @@ func (h *host) prepare(c Catalog, out string) error {
 
 // The UFFD recorder writes UINT64_MAX for a fault without a backing offset.
 func hasWorkingSet(trace []byte) bool {
+	_, err := workingSetPFNs(trace)
+	return err == nil
+}
+
+func workingSetPFNs(trace []byte) ([]uint64, error) {
 	rows := bytes.Split(bytes.TrimSpace(trace), []byte("\n"))
-	if len(rows) < 2 || string(rows[0]) != "pfn" {
-		return false
+	if string(rows[0]) != "pfn" {
+		return nil, errors.New("expected pfn header")
 	}
-	backed := false
+	var pages []uint64
 	for _, row := range rows[1:] {
 		pfn, err := strconv.ParseUint(string(row), 10, 64)
 		if err != nil {
-			return false
+			return nil, err
 		}
 		if pfn != ^uint64(0) {
-			backed = true
+			pages = append(pages, pfn)
 		}
 	}
-	return backed
+	if len(pages) == 0 {
+		return nil, errors.New("working set has no backed pages")
+	}
+	return pages, nil
+}
+
+func workingSetHashes(trace, recipe []byte) ([]byte, error) {
+	if len(recipe) == 0 || len(recipe)%md5.Size != 0 {
+		return nil, errors.New("invalid 4 KiB recipe length")
+	}
+	pages, err := workingSetPFNs(trace)
+	if err != nil {
+		return nil, err
+	}
+	hashes := []byte("hash\n")
+	for _, pfn := range pages {
+		if pfn >= uint64(len(recipe)/md5.Size) {
+			return nil, fmt.Errorf("PFN %d outside recipe with %d pages", pfn, len(recipe)/md5.Size)
+		}
+		offset := int(pfn) * md5.Size
+		hashes = hex.AppendEncode(hashes, recipe[offset:offset+md5.Size])
+		hashes = append(hashes, '\n')
+	}
+	return hashes, nil
 }
