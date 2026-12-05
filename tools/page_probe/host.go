@@ -309,7 +309,7 @@ func (h *host) prepare(c Catalog, out string) error {
 	defer log.Close()
 	args := []string{
 		"-minioURL", h.store, "-minioAccessKey", h.user, "-minioSecretKey", h.password,
-		"-baseDir", filepath.Join(out, "convert"), "-chunkSize", "4096", "-mode", "none", "-workers", "1",
+		"-baseDir", filepath.Join(out, "convert"), "-chunkSize", "4096", "-mode", "none",
 	}
 	// Earlier converter releases lack -lazy. Keep those binaries usable and
 	// make the extra memory-file readback visible when they are selected.
