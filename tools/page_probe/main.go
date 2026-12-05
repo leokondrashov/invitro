@@ -216,6 +216,7 @@ func execute(ctx context.Context, args []string) (err error) {
 		fs.BoolVar(&groupProbes, "group-probes", false, "measure probes in order on one relay per condition (default: independent caches)")
 	}
 	if cmd == "sweep" {
+		fs.StringVar(&warmers, "warmers", "", "comma-separated catalog functions to run before probing (default: the fixture itself)")
 		fs.StringVar(&base, "base", "", "prepared probe function (defaults to the sole catalog entry)")
 		fs.StringVar(&pages, "pages", "", "comma-separated content MD5s or 4096-byte files, or @list")
 	}
@@ -308,7 +309,10 @@ func execute(ctx context.Context, args []string) (err error) {
 		return host.prepare(c, *out)
 	}
 	if cmd == "sweep" {
-		return host.sweep(ps[0], pages, trials, *out)
+		if warmers == "" {
+			ws = nil
+		}
+		return host.sweep(ps[0], ws, pages, trials, *out)
 	}
 	return host.measure(ws, ps, trials, groupProbes, *out)
 }

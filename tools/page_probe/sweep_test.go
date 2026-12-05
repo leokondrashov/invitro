@@ -74,3 +74,21 @@ func TestSweepCountersRequireControlledCacheState(t *testing.T) {
 		t.Fatal("accepted a hit in a cold trial")
 	}
 }
+
+func TestSweepConditions(t *testing.T) {
+	variant := Function{Name: "fixture"}
+	conditions := sweepConditions([]Function{{Name: "a"}, {Name: "b"}}, variant)
+	if len(conditions) != 3 || conditions[0].label != "cold" {
+		t.Fatal(conditions)
+	}
+	for i, name := range []string{"a", "b"} {
+		condition := conditions[i+1]
+		if condition.label != "warm-"+name || condition.warmer.Name != name {
+			t.Fatal(condition)
+		}
+	}
+	defaults := sweepConditions(nil, variant)
+	if len(defaults) != 2 || defaults[0].label != "warm" || defaults[0].warmer.Name != variant.Name || defaults[1].label != "cold" {
+		t.Fatal(defaults)
+	}
+}

@@ -18,9 +18,10 @@ const pageBytes = 4096
 const defaultMarker = "vHive lazy restore probe"
 
 type fixture struct {
-	Source string `json:"source"`
-	MD5    string `json:"md5"`
-	data   []byte
+	Source   string `json:"source"`
+	MD5      string `json:"md5"`
+	ChunkKey string `json:"chunk_key"`
+	data     []byte
 }
 
 func chunkObject(key string) string {
@@ -132,13 +133,38 @@ func sweepRecipe(original []byte, base Function) (recipe []byte, slot int, key s
 	return recipe, slot, hex.EncodeToString(private[:]), nil
 }
 
-func (h *host) sweep(base Function, list string, trials int, out string) (err error) {
+func (h *host) sweep(base Function, warmers []Function, list string, trials int, out string) (err error) {
 	if err = h.checkSnapshot(base); err != nil {
 		return err
 	}
 	pages, err := loadFixtures(list, func(hash string) ([]byte, error) { return h.mc("cat", chunkObject(hash)) })
 	if err != nil {
 		return err
+	}
+	// A prepared warmer can populate the fixture only under its original chunk key.
+	// Keep private backing for pages outside the selected warmers' recipes.
+	shared := map[string]bool{}
+	for _, p := range pages {
+		shared[p.MD5] = false
+	}
+	for _, w := range warmers {
+		if err := h.checkSnapshot(w); err != nil {
+			return err
+		}
+		r, err := h.mc("cat", bucket+"/"+w.Revision+"/recipe_file")
+		if err != nil {
+			return err
+		}
+		if len(r)%md5.Size != 0 {
+			return fmt.Errorf("%s: invalid recipe length", w.Name)
+		}
+		for len(r) >= md5.Size {
+			hash := hex.EncodeToString(r[:md5.Size])
+			if _, ok := shared[hash]; ok {
+				shared[hash] = true
+			}
+			r = r[md5.Size:]
+		}
 	}
 	source := bucket + "/" + base.Revision + "/"
 	original, err := h.mc("cat", source+"recipe_file")
@@ -151,9 +177,17 @@ func (h *host) sweep(base Function, list string, trials int, out string) (err er
 	}
 	variant := base
 	variant.Revision = "cold-sweep-" + key
-	variant.ChunkKey = key
+	for i, page := range pages {
+		pages[i].ChunkKey = key
+		if shared[page.MD5] {
+			pages[i].ChunkKey = page.MD5
+		}
+	}
 	target := bucket + "/" + variant.Revision + "/"
-	plan := map[string]any{"base": base, "revision": variant.Revision, "recipe_slot": slot, "fixture_cache_key": key, "trials": trials, "pages": pages}
+	plan := map[string]any{"base": base, "warmers": functionNames(warmers), "revision": variant.Revision, "recipe_slot": slot, "trials": trials, "pages": pages}
+	if len(warmers) == 0 {
+		plan["fixture_cache_key"] = key
+	}
 	if err = writeJSON(filepath.Join(out, "sweep.json"), plan); err != nil {
 		return err
 	}
@@ -174,11 +208,16 @@ func (h *host) sweep(base Function, list string, trials int, out string) (err er
 		}
 	}
 	created = append(created, target+"recipe_file", chunkObject(key))
-	if _, err = h.mcInput(h.ctx, recipe, "pipe", target+"recipe_file"); err != nil {
-		return err
-	}
 	for _, page := range pages {
-		if _, err = h.mcInput(h.ctx, page.data, "pipe", chunkObject(key)); err != nil {
+		variant.ChunkKey = page.ChunkKey
+		if page.ChunkKey == key {
+			if _, err = h.mcInput(h.ctx, page.data, "pipe", chunkObject(key)); err != nil {
+				return err
+			}
+		}
+		chunk, _ := hex.DecodeString(variant.ChunkKey)
+		copy(recipe[slot*md5.Size:], chunk)
+		if _, err = h.mcInput(h.ctx, recipe, "pipe", target+"recipe_file"); err != nil {
 			return err
 		}
 		variant.Name = page.MD5
@@ -188,9 +227,21 @@ func (h *host) sweep(base Function, list string, trials int, out string) (err er
 		if err = os.Mkdir(dir, 0700); err != nil {
 			return err
 		}
-		if err = h.measureWarmer(dir, variant, [][]Function{{variant}}, trials); err != nil {
+		conditions := sweepConditions(warmers, variant)
+		if err = h.measureConditions(dir, [][]Function{{variant}}, trials, conditions); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func sweepConditions(warmers []Function, variant Function) []measurementCondition {
+	if len(warmers) == 0 {
+		return []measurementCondition{{"warm", variant}, {label: "cold"}}
+	}
+	conditions := []measurementCondition{{label: "cold"}}
+	for _, w := range warmers {
+		conditions = append(conditions, measurementCondition{"warm-" + w.Name, w})
+	}
+	return conditions
 }

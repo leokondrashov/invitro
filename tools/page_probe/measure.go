@@ -113,10 +113,13 @@ func attachCounters(path string, samples []sample) error {
 				return fmt.Errorf("no relay counter for %s", s.Region)
 			}
 		}
+		if s.ContentMD5 != "" && s.Condition == "cold" && (s.Cached == nil || *s.Cached) {
+			return fmt.Errorf("%s: fixture resident before cold probe", s.Region)
+		}
 		if s.Cached != nil && *s.Cached && c.hits == 0 {
 			return fmt.Errorf("%s: resident benchmark key had no relay hits", s.Region)
 		}
-		if s.ContentMD5 != "" {
+		if s.ContentMD5 != "" && (s.Condition == "warm" || s.Condition == "cold" && s.ChunkKey != s.ContentMD5) {
 			warm := s.Condition == "warm"
 			expectedHits := 0
 			if warm {
@@ -132,11 +135,8 @@ func attachCounters(path string, samples []sample) error {
 	return nil
 }
 
-func (h *host) batch(dir string, w Function, ps []Function, trial int, warm bool) ([]sample, error) {
-	cond := "cold"
-	if warm {
-		cond = "warm"
-	}
+func (h *host) batch(dir string, w Function, ps []Function, trial int, cond string) ([]sample, error) {
+	warm := cond != "cold"
 	var samples []sample
 	flags := strings.Fields("-chunking -chunkSize 4096 -lazy -upf -cacheSize 1000000 -j 16 -security none")
 	e := h.phase(dir, flags, true, func(remote string) error {
@@ -250,6 +250,15 @@ func (h *host) measure(ws, ps []Function, trials int, groupProbes bool, out stri
 }
 
 func (h *host) measureWarmer(dir string, w Function, batches [][]Function, trials int) (err error) {
+	return h.measureConditions(dir, batches, trials, []measurementCondition{{"warm", w}, {label: "cold"}})
+}
+
+type measurementCondition struct {
+	label  string
+	warmer Function
+}
+
+func (h *host) measureConditions(dir string, batches [][]Function, trials int, conditions []measurementCondition) (err error) {
 	path := filepath.Join(dir, "samples.jsonl")
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -259,16 +268,14 @@ func (h *host) measureWarmer(dir string, w Function, batches [][]Function, trial
 	enc := json.NewEncoder(file)
 	for trial := 1; trial <= trials; trial++ {
 		for _, probes := range batches {
-			for _, warm := range []bool{trial%2 == 1, trial%2 == 0} {
-				label := "cold"
-				if warm {
-					label = "warm"
-				}
+			for i := range conditions {
+				condition := conditions[(i+trial-1)%len(conditions)]
+				label := condition.label
 				phase := fmt.Sprintf("%02d-%s", trial, label)
 				if len(batches) > 1 {
 					phase += "-" + probes[0].Name
 				}
-				rows, err := h.batch(filepath.Join(dir, phase), w, probes, trial, warm)
+				rows, err := h.batch(filepath.Join(dir, phase), condition.warmer, probes, trial, label)
 				if err != nil {
 					return err
 				}

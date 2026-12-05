@@ -120,6 +120,8 @@ printf '%s\n' '269708720e9907be0471d693de163315' 'q.bin' > "$work/pages.txt"
 
 This gives six measurements per page, three cold and three warm. To try another page, add its store MD5 or its 4096-byte file path to the list and rerun with a fresh `-out` directory. Include each distinct page once and use `-trials` for repetitions.
 
+To run prepared functions before the probe, pass their catalog names with `-warmers name1,name2`. Each trial measures each page once cold and once after each named warmer, on a fresh relay for each condition. Results are labeled `cold`, `warm-name1`, and `warm-name2`. A named warmer can miss the page. The probe uses the original chunk key when a selected warmer’s recipe contains the page, so a warmer that reads it can populate the cache.
+
 ### Find the result for a chosen page
 
 `sweep.json` maps each input to its content MD5, which is also its results directory name. For example, to read the cold and warm first-read medians for `q.bin` in microseconds, run
@@ -133,7 +135,7 @@ jq -r --arg page "$page" '.[$page] | to_entries[] |
     "$out/$page/summary.json"
 ```
 
-The columns are condition, median first guest read in µs, verified hits, and trial count. The cold phase starts a fresh relay. The warm phase first invokes the same fixture on a fresh relay, then restores another VM for the timed read. The sweep patches one copy of the recipe and reuses a run-specific cache key for the measured slot, replacing its backing bytes between fixtures.
+The columns are condition, median first guest read in µs, verified hits, and trial count. The cold phase starts a fresh relay. With `-warmers` omitted, the warm phase first invokes the same fixture on a fresh relay, then restores another VM for the timed read. In this default mode, the sweep patches one copy of the recipe and reuses a run-specific cache key for the measured slot, replacing its backing bytes between fixtures.
 
 ## Run the matrix
 
