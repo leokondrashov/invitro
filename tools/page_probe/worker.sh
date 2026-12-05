@@ -14,6 +14,7 @@ case "$action" in
             exit 1
         fi
         mkdir "$run/$phase"
+        ln -s "$HOME/vhive" "$run/$phase/vhive"
         tmux new-session -d -s "$session" -- bash "$run/worker.sh" serve \
             "$run" "$phase" "$endpoint" "$@"
         ;;

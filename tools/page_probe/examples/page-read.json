@@ -1,0 +1,14 @@
+{
+  "functions": [
+    {
+      "name": "page-read",
+      "image": "ghcr.io/hyscale-lab/page-probe:latest",
+      "stargz": "ghcr.io/hyscale-lab/page-probe:esgz",
+      "proto": "$VSWARM_PROTO/helloworld/helloworld.proto",
+      "method": "helloworld.Greeter/SayHello",
+      "request": {"name": "benchmark"},
+      "timing_field": "message",
+      "first_byte": 118
+    }
+  ]
+}

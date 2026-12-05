@@ -1,0 +1,33 @@
+{
+  "functions": [
+    {
+      "name": "warmer",
+      "revision": "cold-aes-python-0",
+      "image": "docker-registry.registry.svc.cluster.local:5000/vswarm-local/aes-python:python3.13.15",
+      "stargz": "docker-registry.registry.svc.cluster.local:5000/vswarm-local/aes-python:python3.13.15-stargz",
+      "env": [
+        "ITERATIONS_MULTIPLIER=102",
+        "ENABLE_TRACING=false"
+      ],
+      "args": [
+        "--addr=0.0.0.0",
+        "--port=50051"
+      ],
+      "proto": "$VSWARM_PROTO/aes/aes.proto",
+      "method": "aes.Aes/ShowEncryption",
+      "request_file": "$BENCH_REQUEST"
+    },
+    {
+      "name": "probe",
+      "revision": "cold-page-probe-0",
+      "image": "docker-registry.registry.svc.cluster.local:5000/lkondras/page-probe:latest",
+      "stargz": "docker-registry.registry.svc.cluster.local:5000/lkondras/page-probe:stargz",
+      "proto": "$VSWARM_PROTO/helloworld/helloworld.proto",
+      "method": "helloworld.Greeter/SayHello",
+      "request": {
+        "name": "cache-reuse"
+      },
+      "timing_field": "message"
+    }
+  ]
+}
