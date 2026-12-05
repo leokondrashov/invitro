@@ -137,6 +137,14 @@ jq -r --arg page "$page" '.[$page] | to_entries[] |
 
 The columns are condition, median first guest read in µs, verified hits, and trial count. The cold phase starts a fresh relay. With `-warmers` omitted, the warm phase first invokes the same fixture on a fresh relay, then restores another VM for the timed read. In this default mode, the sweep patches one copy of the recipe and reuses a run-specific cache key for the measured slot, replacing its backing bytes between fixtures.
 
+To aggregate all pages into a hit-rate CSV, run from the Loader root:
+
+```bash
+jq -nr -f tools/page_probe/hit_rates.jq "$out"/*/samples.jsonl > "$out/hit_rates.csv"
+```
+
+The [aggregation program](../tools/page_probe/hit_rates.jq) uses each page directory's hash as the row index, with `cold` first and all observed warmer conditions in subsequent columns. Each rate is hits / (hits + misses), from `cached_before_probe` (`true` = hit, `false` = miss), expressed from 0 to 1. Unknown residency is excluded; missing conditions or conditions with no known residency produce blank cells. For files named `samples.json`, change the glob accordingly; both JSON arrays and JSONL are supported.
+
 ## Run the matrix
 
 ```bash
